@@ -124,6 +124,12 @@ td{padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
 .ltable td,.ltable th{padding:6px 10px}
 .ltable .num{text-align:center;font-variant-numeric:tabular-nums;font-weight:700}
 .ltable .need{color:var(--warn)}
+dialog.ask{border:0;border-radius:12px;padding:20px;background:var(--paper);color:var(--ink);width:min(420px,calc(100vw - 32px))}
+dialog.ask::backdrop{background:rgba(0,0,0,.45)}
+dialog.ask h3{margin:0 0 8px;font-size:17px}
+dialog.ask p{margin:0 0 14px;font-size:14px;color:var(--ink-2)}
+dialog.ask .col{display:flex;flex-direction:column;gap:8px}
+dialog.ask button{justify-content:center}
 </style>
 </head>
 <body>
@@ -484,20 +490,44 @@ function soldierMode() {
   $('load-btn').hidden = false;
 }
 
+/* הגנה: שמירה עם שם אחר מהלוחם שטעון לא דורסת אותו בלי לשאול */
+function askNameChange(oldName, newName) {
+  const dlg = $('name-dlg');
+  $('name-dlg-msg').textContent = 'הפרטים שעל המסך שייכים ל' + oldName + ', אבל השם שכתוב עכשיו הוא ' + newName + '.';
+  $('name-dlg-new').textContent = 'זה לוחם אחר: לשמור את ' + newName + ' בנפרד (' + oldName + ' לא ישתנה)';
+  $('name-dlg-rename').textContent = 'זה ' + oldName + ', רק תיקון של השם';
+  return new Promise(res => {
+    const done = a => { dlg.querySelectorAll('button').forEach(b => b.onclick = null); dlg.onclose = null; if (dlg.open) dlg.close(); res(a); };
+    dlg.querySelectorAll('button').forEach(b => b.onclick = () => done(b.dataset.a || null));
+    dlg.onclose = () => done(null);
+    dlg.showModal();
+  });
+}
+
 let busy = false;
 $('form').addEventListener('submit', async ev => {
   ev.preventDefault();
   if (busy) return;
   const d = readForm(); const m = validate(d);
   if (m) return err('f-err', m);
+  const admin = S.editId !== null;
+  const orig = admin ? (S.editId ? S.editName : '') : (S.mineId ? S.loadedName : '');
+  let asNew = false;
+  if (orig && normName(d.name) !== orig) {
+    busy = true;
+    const a = await askNameChange(orig, normName(d.name));
+    busy = false;
+    if (!a) return;
+    asNew = a === 'new';
+  }
   busy = true; $('save-btn').disabled = true; $('save-btn').textContent = 'שומר…';
   try {
     if (S.editId !== null) {
-      d.id = S.editId || undefined;
+      d.id = asNew ? undefined : (S.editId || undefined);
       await call('adminSave', S.adminCode, d);
       await loadAdmin(); backToMine();
     } else {
-      if (S.mineId) d.id = S.mineId;
+      if (S.mineId && !asNew) d.id = S.mineId;
       const r = await call('saveMine', d);
       S.mineId = r.id; store(r.id); S.loadedName = normName(d.name); soldierMode();
       if (S.adminCode) loadAdmin();
@@ -656,6 +686,7 @@ function renderTable() {
 }
 function adminEdit(d) {
   S.editId = d ? d.id : '';
+  S.editName = d ? normName(d.name) : '';
   fillForm(d);
   $('form-h').textContent = d ? 'עריכת ' + (d.name || 'לוחם') : 'לוחם חדש';
   $('hint').hidden = true; $('logout').hidden = true; $('load-btn').hidden = true; $('offer').hidden = true;
@@ -881,5 +912,14 @@ document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click
   }
 })();
 </script>
+<dialog class="ask" id="name-dlg">
+  <h3>השם השתנה</h3>
+  <p id="name-dlg-msg"></p>
+  <div class="col">
+    <button type="button" class="primary" data-a="new" id="name-dlg-new"></button>
+    <button type="button" data-a="rename" id="name-dlg-rename"></button>
+    <button type="button" data-a="" class="small">ביטול</button>
+  </div>
+</dialog>
 </body>
 </html>
